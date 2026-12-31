@@ -230,17 +230,19 @@ jobs:
         with:
           tool: cargo-fuzz
 
+      # A downloaded cargo-fuzz is a musl program. Without `--target`, it builds
+      # for musl, which has no C++ compiler.
       - name: Build the Fuzz Targets
-        run: cargo +nightly fuzz build --fuzz-dir tools/fuzz
+        run: cargo +nightly fuzz build --fuzz-dir tools/fuzz --target x86_64-unknown-linux-gnu
 
       - name: Fuzz replay
-        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz replay -- -max_total_time=60 -rss_limit_mb=1024
+        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz --target x86_64-unknown-linux-gnu replay -- -max_total_time=60 -rss_limit_mb=1024
 
       - name: Fuzz flash
-        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz flash -- -max_total_time=60 -rss_limit_mb=1024
+        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz --target x86_64-unknown-linux-gnu flash -- -max_total_time=60 -rss_limit_mb=1024
 
       - name: Fuzz c_callbacks
-        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz c_callbacks -- -max_total_time=60 -rss_limit_mb=1024
+        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz --target x86_64-unknown-linux-gnu c_callbacks -- -max_total_time=60 -rss_limit_mb=1024
 
   littlefs:
     needs: changes
