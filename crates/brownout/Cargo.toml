@@ -2,7 +2,7 @@
 name = "brownout"
 version = "0.1.0"
 description = "Cut the power at every flash operation and check that your storage survives: a NOR flash simulator and fault-injection test runner."
-readme = "../../README.md"
+readme = "README.md"
 keywords = ["flash", "testing", "power-loss", "fault-injection", "embedded-storage"]
 categories = ["development-tools::testing", "embedded"]
 edition.workspace = true

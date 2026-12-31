@@ -42,3 +42,8 @@ pub use fault::{Fault, Operation};
 pub use flash::{Error, Flash};
 pub use report::{Failure, Phase, Report};
 pub use runner::{Outcome, Runner};
+
+/// Compiles and runs the examples of the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
