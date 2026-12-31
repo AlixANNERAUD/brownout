@@ -1,0 +1,17 @@
+[package]
+name = "brownout-measure"
+version = "0.0.0"
+description = "Measures the example workloads of brownout."
+publish = false
+edition = "2024"
+# The sequential-storage crate needs a newer compiler than brownout does.
+rust-version = "1.87"
+license = "MIT"
+
+[dependencies]
+brownout = { path = "../../crates/brownout" }
+brownout-sequential-storage = { path = "../../examples/sequential-storage" }
+# The faulty store example uses its traits.
+embedded-storage = "0.3.1"
+
+[workspace]
