@@ -1,0 +1,23 @@
+[package]
+name = "brownout-littlefs"
+version = "0.0.0"
+description = "Tests littlefs under brownout power cuts."
+publish = false
+edition = "2024"
+rust-version = "1.85"
+authors = ["Alix ANNERAUD <alix@anneraud.fr>"]
+license = "MIT"
+
+[dev-dependencies]
+brownout = { path = "../../crates/brownout", features = ["c"] }
+
+[build-dependencies]
+cc = "1.2"
+
+[workspace]
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
