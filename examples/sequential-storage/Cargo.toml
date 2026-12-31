@@ -1,0 +1,14 @@
+[package]
+name = "brownout-sequential-storage"
+version = "0.0.0"
+description = "The queue of the sequential-storage crate under brownout."
+publish = false
+edition = "2024"
+# The sequential-storage crate needs a newer compiler than brownout does.
+rust-version = "1.87"
+
+[dependencies]
+brownout = { path = "../../crates/brownout", features = ["async"] }
+sequential-storage = "8.0.2"
+
+[workspace]
