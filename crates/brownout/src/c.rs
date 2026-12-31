@@ -43,6 +43,9 @@ pub const INVALID: c_int = -7;
 /// let status = unsafe { counter_set(&callbacks, 1) };
 /// ```
 ///
+/// A call with a null pointer gives [`INVALID`], also without power, and does
+/// not count toward the operation limit.
+///
 /// The C code can call the callbacks while this value exists. The callbacks
 /// check the offset and the length. The C code must give buffers of that
 /// length, and must use one flash on one thread at a time. A C library with

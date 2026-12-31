@@ -587,7 +587,8 @@ impl<const READ: usize, const WRITE: usize, const ERASE: usize> Flash<READ, WRIT
     /// error correction codes does. A second write gives
     /// [`Error::WrittenTwice`]. A write that the power cuts also counts.
     ///
-    /// After a cut erase, a unit that reads as erased accepts a write.
+    /// After a cut erase, a unit that the erase reached and that reads as
+    /// erased accepts a write. A unit that it did not reach stays as it was.
     ///
     /// Call it on an erased flash, before the first write.
     #[must_use]
@@ -658,7 +659,8 @@ impl<const READ: usize, const WRITE: usize, const ERASE: usize> Flash<READ, WRIT
         self.nor.fault
     }
 
-    /// The writes and erases since the last power cycle.
+    /// The writes and erases since the last power cycle. A call that the flash
+    /// refuses is not in the list, and no planned fault can hit it.
     #[must_use]
     pub fn operations(&self) -> Vec<Operation> {
         self.nor.trace.iter().map(|one| one.operation).collect()
