@@ -10,7 +10,7 @@ repository = "https://github.com/AlixANNERAUD/brownout"
 license = "MIT"
 
 [workspace.dependencies]
-brownout = { version = "0.1.0", path = "crates/brownout" }
+brownout = { path = "crates/brownout" }
 # 0.3.2 and 0.4.2 need Rust 1.87. These requirements also accept the releases that build with 1.85.
 embedded-storage = "0.3.1"
 embedded-storage-async = "0.4.1"

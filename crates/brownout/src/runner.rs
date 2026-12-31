@@ -305,43 +305,6 @@ impl Steps {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn steps() -> Steps {
-        let traced = |changing| Traced {
-            operation: Operation::Write {
-                offset: 0,
-                length: 16,
-            },
-            changing,
-        };
-        // Operations with more and fewer faults and variants.
-        let trace = [traced(64), traced(0), traced(1), traced(64), traced(2)];
-        let faults = [Fault::Cut, Fault::Torn, Fault::Bits];
-        Steps::new(&trace, &faults, Units { write: 4 }, 5)
-    }
-
-    #[test]
-    fn each_step_of_a_sample_is_one_of_all_steps_and_is_there_once() {
-        let steps = steps();
-        let all: BTreeSet<Step> = (0..steps.total).map(|index| steps.get(index)).collect();
-        assert_eq!(all.len() as u64, steps.total);
-        for limit in 0..=steps.total + 1 {
-            for seed in [0, 1, 99] {
-                let sample = steps.sample(limit, seed);
-                let set: BTreeSet<Step> = sample.iter().copied().collect();
-                assert_eq!(set.len(), sample.len(), "limit {limit}");
-                assert_eq!(set.len() as u64, limit.min(steps.total));
-                assert!(set.is_subset(&all), "limit {limit}");
-                let operations: BTreeSet<usize> = set.iter().map(|step| step.operation).collect();
-                assert_eq!(operations.len() as u64, limit.min(5), "limit {limit}");
-            }
-        }
-    }
-}
-
 /// Calls `run` for each item on `threads` threads. The result has the order of
 /// the items.
 fn parallel<T: Sync, U: Send>(items: &[T], threads: usize, run: impl Fn(&T) -> U + Sync) -> Vec<U> {
@@ -763,6 +726,43 @@ where
         Coverage {
             run: count,
             possible: total,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn steps() -> Steps {
+        let traced = |changing| Traced {
+            operation: Operation::Write {
+                offset: 0,
+                length: 16,
+            },
+            changing,
+        };
+        // Operations with more and fewer faults and variants.
+        let trace = [traced(64), traced(0), traced(1), traced(64), traced(2)];
+        let faults = [Fault::Cut, Fault::Torn, Fault::Bits];
+        Steps::new(&trace, &faults, Units { write: 4 }, 5)
+    }
+
+    #[test]
+    fn each_step_of_a_sample_is_one_of_all_steps_and_is_there_once() {
+        let steps = steps();
+        let all: BTreeSet<Step> = (0..steps.total).map(|index| steps.get(index)).collect();
+        assert_eq!(all.len() as u64, steps.total);
+        for limit in 0..=steps.total + 1 {
+            for seed in [0, 1, 99] {
+                let sample = steps.sample(limit, seed);
+                let set: BTreeSet<Step> = sample.iter().copied().collect();
+                assert_eq!(set.len(), sample.len(), "limit {limit}");
+                assert_eq!(set.len() as u64, limit.min(steps.total));
+                assert!(set.is_subset(&all), "limit {limit}");
+                let operations: BTreeSet<usize> = set.iter().map(|step| step.operation).collect();
+                assert_eq!(operations.len() as u64, limit.min(5), "limit {limit}");
+            }
         }
     }
 }

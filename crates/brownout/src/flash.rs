@@ -172,6 +172,13 @@ impl Nor {
         self.calls > self.limit.saturating_mul(2)
     }
 
+    /// Reports the first call for which [`is_endless`](Self::is_endless) is
+    /// true.
+    #[cfg(feature = "c")]
+    pub(crate) fn has_just_become_endless(&self) -> bool {
+        self.calls == self.limit.saturating_mul(2).saturating_add(1)
+    }
+
     pub(crate) fn exceeded_limit(&self) -> bool {
         self.calls > self.limit
     }

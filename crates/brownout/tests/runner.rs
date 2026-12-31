@@ -238,7 +238,7 @@ fn an_error_of_the_workload_without_a_fault_fails_the_run() {
 fn a_check_that_fails_without_a_fault_fails_the_run() {
     let report = runner().run(
         |flash, _: &mut Changes<()>| flash.write(0, &[0; 4]),
-        |_, _| assert!(VALUES == 0, "wrong"),
+        |_, _| Err::<(), &str>("wrong"),
     );
     assert_eq!(report.failure().unwrap().case(), None);
     assert_eq!(report.cases(), 0);

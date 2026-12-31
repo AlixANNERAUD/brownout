@@ -16,11 +16,15 @@
 //! no other fault model. [`block_on`] runs its futures.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 #[cfg(feature = "async")]
 #[cfg_attr(docsrs, doc(cfg(feature = "async")))]
 mod asynchronous;
+#[cfg(feature = "c")]
+#[cfg_attr(docsrs, doc(cfg(feature = "c")))]
+#[allow(unsafe_code, reason = "C callbacks take raw pointers")]
+pub mod c;
 mod case;
 mod changes;
 mod executor;
