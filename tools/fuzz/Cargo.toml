@@ -1,0 +1,39 @@
+[package]
+name = "brownout-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+brownout = { path = "../../crates/brownout", features = ["c"] }
+embedded-storage = "0.3.1"
+libfuzzer-sys = "0.4"
+
+# This workspace is separate from the workspace of the library.
+[workspace]
+
+[[bin]]
+name = "replay"
+path = "fuzz_targets/replay.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flash"
+path = "fuzz_targets/flash.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "c_callbacks"
+path = "fuzz_targets/c_callbacks.rs"
+test = false
+doc = false
+bench = false
