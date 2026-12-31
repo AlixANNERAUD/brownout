@@ -1,0 +1,29 @@
+[package]
+name = "brownout"
+version = "0.1.0"
+description = "Cut the power at every flash operation and check that your storage survives: a NOR flash simulator and fault-injection test runner."
+readme = "../../README.md"
+keywords = ["flash", "testing", "power-loss", "fault-injection", "embedded-storage"]
+categories = ["development-tools::testing", "embedded"]
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[features]
+# The asynchronous `embedded-storage-async` traits.
+async = ["dep:embedded-storage-async"]
+# `read`, `write` and `erase` callbacks for C code.
+c = []
+
+[dependencies]
+embedded-storage = { workspace = true }
+embedded-storage-async = { workspace = true, optional = true }
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
