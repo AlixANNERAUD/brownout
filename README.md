@@ -213,6 +213,10 @@ Set `Runner::threads` to 1 when the C code has global variables.
   under brownout. It needs Rust 1.87.
 - [`brownout-c-tests`](crates/brownout-c-tests): a C library. Run it with
   `cargo test -p brownout-c-tests`.
+- [`littlefs`](tools/littlefs): the littlefs file system, version 2.11.3, under a workload that
+  writes, renames and removes files. Fetch the source first:
+  `git clone --depth 1 --branch v2.11.3 https://github.com/littlefs-project/littlefs.git tools/littlefs/littlefs`,
+  then `cargo test --release --manifest-path tools/littlefs/Cargo.toml`.
 
 ## Design
 

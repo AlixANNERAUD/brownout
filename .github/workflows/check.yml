@@ -24,6 +24,7 @@ jobs:
       examples: ${{ github.event_name != 'pull_request' || steps.filter.outputs.examples == 'true' }}
       measure: ${{ github.event_name != 'pull_request' || steps.filter.outputs.measure == 'true' }}
       fuzz: ${{ github.event_name != 'pull_request' || steps.filter.outputs.fuzz == 'true' }}
+      littlefs: ${{ github.event_name != 'pull_request' || steps.filter.outputs.littlefs == 'true' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -61,6 +62,10 @@ jobs:
               - *shared
               - 'crates/**'
               - 'tools/fuzz/**'
+            littlefs:
+              - *shared
+              - 'crates/brownout/**'
+              - 'tools/littlefs/**'
 
   format:
     needs: changes
@@ -82,6 +87,9 @@ jobs:
 
       - name: Format the Measure Workspace
         run: cargo fmt --manifest-path tools/measure/Cargo.toml --all -- --check
+
+      - name: Format the littlefs Workspace
+        run: cargo fmt --manifest-path tools/littlefs/Cargo.toml --all -- --check
 
   clippy:
     needs: changes
@@ -230,6 +238,27 @@ jobs:
       - name: Fuzz c_callbacks
         run: cargo +nightly fuzz run --fuzz-dir tools/fuzz c_callbacks -- -max_total_time=60 -rss_limit_mb=1024
 
+  littlefs:
+    needs: changes
+    if: needs.changes.outputs.littlefs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: littlefs
+
+      - name: Fetch littlefs 2.11.3
+        run: |
+          git -c advice.detachedHead=false clone --depth 1 --branch v2.11.3 https://github.com/littlefs-project/littlefs.git tools/littlefs/littlefs
+          test "$(git -C tools/littlefs/littlefs rev-parse HEAD)" = 6cb4e86540eca0d9ba62500a298385c9d863c8be
+
+      - name: Test littlefs under Power Cuts
+        run: cargo test --release --manifest-path tools/littlefs/Cargo.toml
+
   package:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
@@ -247,7 +276,7 @@ jobs:
         run: cargo package -p brownout
 
   ci:
-    needs: [changes, format, clippy, documentation, test, msrv, examples, measure, fuzz, package]
+    needs: [changes, format, clippy, documentation, test, msrv, examples, measure, fuzz, littlefs, package]
     if: always()
     runs-on: ubuntu-latest
     steps:
