@@ -1,0 +1,263 @@
+name: Check
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      format: ${{ github.event_name != 'pull_request' || steps.filter.outputs.format == 'true' }}
+      rust: ${{ github.event_name != 'pull_request' || steps.filter.outputs.rust == 'true' }}
+      examples: ${{ github.event_name != 'pull_request' || steps.filter.outputs.examples == 'true' }}
+      measure: ${{ github.event_name != 'pull_request' || steps.filter.outputs.measure == 'true' }}
+      fuzz: ${{ github.event_name != 'pull_request' || steps.filter.outputs.fuzz == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            shared: &shared
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/check.yml'
+              - 'mise.toml'
+              - 'mise.*.toml'
+            format:
+              - *shared
+              - 'crates/**'
+              - 'examples/**'
+              - 'tools/**'
+            rust:
+              - *shared
+              - 'crates/**'
+              - 'README.md'
+            examples:
+              - *shared
+              - 'crates/brownout/**'
+              - 'examples/**'
+            measure:
+              - *shared
+              - 'crates/brownout/**'
+              - 'examples/sequential-storage/**'
+              - 'tools/measure/**'
+            fuzz:
+              - *shared
+              - 'crates/**'
+              - 'tools/fuzz/**'
+
+  format:
+    needs: changes
+    if: needs.changes.outputs.format == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Format the Root Workspace
+        run: cargo fmt --all -- --check
+
+      - name: Format the sequential-storage Example
+        run: cargo fmt --manifest-path examples/sequential-storage/Cargo.toml --all -- --check
+
+      - name: Format the Fuzz Workspace
+        run: cargo fmt --manifest-path tools/fuzz/Cargo.toml --all -- --check
+
+      - name: Format the Measure Workspace
+        run: cargo fmt --manifest-path tools/measure/Cargo.toml --all -- --check
+
+  clippy:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: clippy
+
+      - name: Clippy without default Features
+        run: cargo clippy -p brownout --all-targets --no-default-features -- -D warnings
+
+      - name: Clippy with all Features
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  documentation:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: documentation
+
+      - name: Documentation
+        run: cargo doc --workspace --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: test
+
+      - name: Test without default Features
+        run: cargo test -p brownout --no-default-features
+
+      - name: Test with all Features
+        run: cargo test --workspace --all-features
+
+  msrv:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      MISE_ENV: msrv
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: msrv
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Test with all Features
+        run: cargo test --workspace --all-features
+
+  examples:
+    needs: changes
+    if: needs.changes.outputs.examples == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: examples
+
+      - name: Run the faulty_store Example
+        run: cargo run -p brownout --release --example faulty_store
+
+      - name: Test the sequential-storage Example
+        working-directory: examples/sequential-storage
+        run: cargo test --release
+
+  measure:
+    needs: changes
+    if: needs.changes.outputs.measure == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: measure
+
+      - name: Build tools/measure
+        run: cargo build --manifest-path tools/measure/Cargo.toml
+
+  fuzz:
+    needs: changes
+    if: needs.changes.outputs.fuzz == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: fuzz
+
+      - name: Install Rust Nightly
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+
+      - name: Build the Fuzz Targets
+        run: cargo +nightly fuzz build --fuzz-dir tools/fuzz
+
+      - name: Fuzz replay
+        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz replay -- -max_total_time=60 -rss_limit_mb=1024
+
+      - name: Fuzz flash
+        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz flash -- -max_total_time=60 -rss_limit_mb=1024
+
+      - name: Fuzz c_callbacks
+        run: cargo +nightly fuzz run --fuzz-dir tools/fuzz c_callbacks -- -max_total_time=60 -rss_limit_mb=1024
+
+  package:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: package
+
+      - name: Package
+        run: cargo package -p brownout
+
+  ci:
+    needs: [changes, format, clippy, documentation, test, msrv, examples, measure, fuzz, package]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every needed Job to pass or be skipped
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c "
+          import json, sys
+          results = {name: job['result'] for name, job in json.load(sys.stdin).items()}
+          print(results)
+          sys.exit(any(result not in ('success', 'skipped') for result in results.values()))
+          "
