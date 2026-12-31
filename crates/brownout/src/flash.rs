@@ -270,10 +270,6 @@ impl Nor {
         if bytes.is_empty() {
             return Ok(());
         }
-        let blocks = range.start / self.erase_size..range.end.div_ceil(self.erase_size);
-        if self.worn.iter().any(|block| blocks.contains(block)) {
-            return Err(Error::Worn);
-        }
         if !self.written.is_empty() {
             let units = range.start / self.write_size..range.end / self.write_size;
             if self.written[units].contains(&true) {
@@ -337,6 +333,7 @@ impl Nor {
         };
         self.mark_written(range.start..range.start + reached);
         if injection.fault == Fault::Worn {
+            let blocks = range.start / self.erase_size..range.end.div_ceil(self.erase_size);
             self.worn.extend(blocks);
             return Err(Error::Worn);
         }

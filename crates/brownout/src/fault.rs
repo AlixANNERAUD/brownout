@@ -32,7 +32,8 @@ pub enum Fault {
     /// Correct stores often fail this fault. It is off by default.
     Unstable,
     /// The erase block wears out. The operation fails after a part of it, and
-    /// each later write or erase of the block fails. The power stays on.
+    /// each later erase of the block fails without a change. Writes to the
+    /// block still clear bits, as on a real part. The power stays on.
     Worn,
     /// The power fails before the operation and one programmed bit changes.
     BitFlip,

@@ -234,8 +234,12 @@ fn a_worn_block_fails_and_the_power_stays_on() {
     let partial = read(&mut flash, 0, 64);
     assert!(partial != [0; 64] && partial != [0xFF; 64]);
     assert_eq!(flash.erase(0, 64), Err(Error::Worn));
-    assert_eq!(flash.write(0, &[0; 4]), Err(Error::Worn));
-    flash.write(64, &[0; 4]).unwrap();
+    assert_eq!(read(&mut flash, 0, 64), partial);
+    // Programming still works, so a store that ignores the erase error reads
+    // its data mixed with the old content.
+    flash.write(0, &[0; 4]).unwrap();
+    assert_eq!(read(&mut flash, 0, 4), [0; 4]);
+    flash.erase(64, 128).unwrap();
     flash.power_cycle();
     assert_eq!(flash.erase(0, 64), Err(Error::Worn));
 }
