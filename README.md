@@ -223,6 +223,27 @@ Set `Runner::threads` to 1 when the C code has global variables.
   `git clone --depth 1 --branch v2.11.3 https://github.com/littlefs-project/littlefs.git tools/littlefs/littlefs`,
   then `cargo test --release --manifest-path tools/littlefs/Cargo.toml`.
 
+## Speed and memory
+
+Measured on 2027-01-01 with rustc 1.101.0 on Linux, aarch64, 8 processors, release profile
+(optimisation level 3), one thread, commit `9f783c4`. Other programs ran on the computer at the
+same time (load average about 6). Two runs differed by 10 % or less.
+
+| Workload | Flash | Cases in one run | Cases per second | Peak memory |
+| --- | --- | --- | --- | --- |
+| Corrected store of `faulty_store` | 256 B | 160 | 490 000 to 500 000 | 2.3 MB |
+| The same with second cuts | 256 B | 2 720 | 580 000 to 590 000 | 3.2 MB |
+| Faulty store of `faulty_store` | 256 B | 90 | 340 000 | 2.4 MB |
+| `sequential-storage` queue | 1 KiB | 1 487 | 35 000 to 38 000 | 2.7 MB |
+| The same with second cuts | 1 KiB | 10 000, sampled | 35 000 | 5.0 MB |
+
+Peak memory is the largest resident memory of the whole process. About 1.9 MB of it is in use
+before the first run. This command prints the numbers:
+
+```sh
+THREADS=1 cargo run --release --manifest-path tools/measure/Cargo.toml
+```
+
 ## Design
 
 [DESIGN.md](DESIGN.md) says why this crate exists, what it leaves out and why.
