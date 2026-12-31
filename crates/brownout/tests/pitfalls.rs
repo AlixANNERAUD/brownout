@@ -117,6 +117,89 @@ fn a_write_once_flash_takes_a_write_where_a_cut_erase_left_ones() {
 }
 
 #[test]
+fn a_write_once_flash_refuses_a_unit_that_a_cut_erase_left_programmed() {
+    let mut flash = Nor::new(1).write_once();
+    // All cells at 0: no unit reads as erased, also the ones never written.
+    flash.inject(1, Fault::Bits, 0);
+    assert_eq!(flash.erase(0, 64), Err(Error::NoPower));
+    flash.power_cycle();
+    assert_eq!(flash.write(8, &[0; 4]), Err(Error::WrittenTwice));
+}
+
+#[test]
+fn a_check_that_does_not_compare_the_changes_fails() {
+    let report = Runner::new(Nor::new(1)).run(
+        |flash, changes: &mut Changes<u8>| {
+            changes.change(|count| *count = 1, || flash.write(0, &[0; 4]))
+        },
+        |_, _| (),
+    );
+    assert!(message(&report).contains("did not compare"), "{report}");
+}
+
+#[test]
+fn a_check_can_compare_with_the_state_itself() {
+    let report = Runner::new(Nor::new(1)).faults(&[Fault::Cut]).run(
+        |flash, changes: &mut Changes<u8>| {
+            changes.change(|count| *count = 1, || flash.write(0, &[0; 4]))
+        },
+        |flash, changes| assert_eq!(read::<1>(flash, 0) == [0], *changes.done() == 1),
+    );
+    assert!(report.is_ok(), "{report}");
+}
+
+#[test]
+fn a_sampled_report_says_when_a_simpler_case_did_not_run() {
+    let report = Runner::new(Nor::new(2)).limit(3).run(
+        |flash, _: &mut Changes<()>| {
+            for word in 0..32 {
+                flash.write(word * 4, &[0; 4])?;
+            }
+            Ok::<(), Error>(())
+        },
+        // Each cut after the tenth write fails.
+        |flash, _| assert!(read::<4>(flash, 40) == [0xFF; 4] || read::<4>(flash, 124) == [0; 4]),
+    );
+    assert!(report.to_string().contains("that ran"), "{report}");
+}
+
+#[test]
+fn a_panic_in_drop_after_a_cut_names_the_case() {
+    const NAME: &str = "a_panic_in_drop_after_a_cut_names_the_case";
+    const CHILD: &str = "BROWNOUT_DROP_CHILD";
+
+    struct Flush<'a>(&'a mut Nor);
+    impl Drop for Flush<'_> {
+        fn drop(&mut self) {
+            self.0.write(4, &[0; 4]).unwrap();
+        }
+    }
+
+    if std::env::var_os(CHILD).is_some() {
+        let _ = Runner::new(Nor::new(1)).faults(&[Fault::Cut]).run(
+            |flash, _: &mut Changes<()>| {
+                let store = Flush(flash);
+                store.0.write(0, &[0; 4]).unwrap();
+            },
+            |_, _| (),
+        );
+        return;
+    }
+    // The process stops, so a child runs the case.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains(&format!("a second panic in case {NAME}@0:1.cut.0")),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_write_of_ones_leaves_an_unstable_bit_unstable() {
     let mut flash = Nor::new(1);
     flash.inject(1, Fault::Unstable, 2);
@@ -243,7 +326,7 @@ fn each_torn_variant_of_one_operation_is_another_state() {
             .map(|variant| {
                 let mut flash = Nor::new(1);
                 flash.set_seed(seed);
-                flash.write(0, &[0; 64]).unwrap();
+                flash.write(0, &[0x0F; 64]).unwrap();
                 flash.inject(1, Fault::Torn, variant);
                 assert_eq!(flash.erase(0, 64), Err(Error::NoPower));
                 flash.power_cycle();

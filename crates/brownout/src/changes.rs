@@ -18,6 +18,10 @@ pub struct Changes<S> {
     interrupted: Option<S>,
     powered: Arc<AtomicBool>,
     verified: bool,
+    /// The check read the model with `verify`, `done` or `interrupted`.
+    looked: AtomicBool,
+    /// A change was recorded.
+    recorded: bool,
 }
 
 impl<S: Clone + PartialEq + Debug> Changes<S> {
@@ -30,6 +34,8 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
             interrupted: None,
             powered,
             verified: false,
+            looked: AtomicBool::new(false),
+            recorded: false,
         }
     }
 
@@ -37,6 +43,13 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
     /// false again.
     pub(crate) fn begin_part(&mut self) {
         self.verified = false;
+        *self.looked.get_mut() = false;
+    }
+
+    /// Reports whether changes were recorded and this part did not look at
+    /// them.
+    pub(crate) fn not_compared(&self) -> bool {
+        self.recorded && !self.looked.load(Ordering::Relaxed)
     }
 
     pub(crate) fn was_verified(&self) -> bool {
@@ -82,6 +95,7 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
         let mut next = self.done.clone();
         update(&mut next);
         self.interrupted = Some(next);
+        self.recorded = true;
         let result = operation();
         if self.has_power() && result.is_ok() {
             if let Some(next) = self.interrupted.take() {
@@ -115,6 +129,7 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
             return;
         }
         self.verified = true;
+        *self.looked.get_mut() = true;
         if found == self.done {
             self.interrupted = None;
         } else if self.interrupted.as_ref() == Some(&found) {
@@ -136,6 +151,7 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
     /// The state with all completed changes.
     #[must_use]
     pub fn done(&self) -> &S {
+        self.looked.store(true, Ordering::Relaxed);
         &self.done
     }
 
@@ -143,6 +159,7 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
     /// [`verify`](Self::verify) did not decide yet.
     #[must_use]
     pub fn interrupted(&self) -> Option<&S> {
+        self.looked.store(true, Ordering::Relaxed);
         self.interrupted.as_ref()
     }
 }

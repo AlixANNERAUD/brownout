@@ -211,6 +211,8 @@ fn main() {
     for workload in &WORKLOADS {
         let status = Command::new(&program)
             .arg(workload.name)
+            // It would make a run replay one case only.
+            .env_remove("BROWNOUT_CASE")
             .status()
             .expect("this program starts again");
         assert!(status.success(), "{} failed", workload.name);

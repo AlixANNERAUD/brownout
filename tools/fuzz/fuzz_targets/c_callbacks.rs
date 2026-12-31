@@ -122,10 +122,10 @@ fn refused(
 ) -> bool {
     if null_context {
         assert_eq!(status, INVALID, "null context");
-    } else if too_long && !(null_buffer && status == INVALID) {
-        assert_eq!(result_of(status), Err(model.refuse()), "too long");
     } else if null_buffer {
         assert_eq!(status, INVALID, "null buffer");
+    } else if too_long {
+        assert_eq!(result_of(status), Err(model.refuse()), "too long");
     } else {
         return false;
     }

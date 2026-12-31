@@ -22,6 +22,8 @@ The crate is not on crates.io. Add it as a development dependency from the repos
 ```toml
 [dev-dependencies]
 brownout = { git = "https://github.com/AlixANNERAUD/brownout" }
+# The traits of the flash, which the example imports.
+embedded-storage = "0.3"
 ```
 
 | Feature | Effect |
@@ -113,7 +115,8 @@ choose `S`: an `Option` for one value, a `BTreeMap` for a key and value store, a
 
 The check must call `verify` before its first `change`: until then, the store can hold an
 interrupted change or not. Record each write of the check with `change`, because the check runs
-twice.
+twice. A run fails when the workload records changes and the check never looks at them. The
+workload follows the same rule after a change that failed: stop there, or call `verify`.
 
 A panic with the power on fails the case, so `unwrap` and `assert` work. A panic after the cut does
 not count: a real device does not run that code.
@@ -144,7 +147,7 @@ name runs all its cases, and its report says so. In a program that is not a test
 | Fault | Default | What it leaves |
 | --- | --- | --- |
 | `Cut` | on | Nothing of the operation. |
-| `Torn` | on | A write programs its first bytes only. An erase erases its first or its last part only. |
+| `Torn` | on | A write programs its first bytes only. An erase erases, or programs to 0, one contiguous part only. |
 | `Bits` | on | A subset of the bits of the operation. An erase can leave all cells at 0, a few changed bits, or a random part of its bits. |
 | `Unstable` | off | The complete operation, with bits that read at random. |
 | `Worn` | off | An operation that fails after a part of it, then a block that no longer erases. The power stays on. |
@@ -156,8 +159,8 @@ The models follow public descriptions of interrupted operations:
   A cut in the first step leaves more zeros than before the erase (Renesas application note
   [AN500A, NOR Flash Memory Erase Operation](https://www.renesas.com/en/document/apn/nor-flash-memory-erase-operation),
   section 6.2).
-- Interrupted operations fail in ways that are not intuitive, and a page can read correctly once
-  and not again (Tseng, Grupp and Swanson,
+- Interrupted operations fail in ways that are not intuitive. Cells can read correctly after the
+  interruption and give errors later (Tseng, Grupp and Swanson,
   [Understanding the Impact of Power Loss on Flash Memory](https://cseweb.ucsd.edu/~swanson/papers/DAC2011PowerCut.pdf),
   2011). The paper measures NAND flash, not NOR flash.
 
@@ -166,8 +169,9 @@ Each fault has at most 5 variants for each operation by default. `Runner::varian
 `Unstable` is off because a correct store can fail it: no store can trust a bit that changes after
 the store read it.
 
-With `Worn`, a call can return `Error::Worn` while the power is on. The workload can return that
-error, and the check can return it after `verify`. It does not fail the case.
+With `Worn`, a call can return `Error::Worn` while the power is on. After such a call, each error
+that the workload returns is accepted, because brownout cannot read the error type of your store.
+The same is true for the check after `verify`. Use a panic for what must not happen.
 
 An erase that stops after its first step matters. A record that checks itself with a complement can
 accept a half erased block: the words that the erase reached read as ones, the others as zeros.
@@ -184,8 +188,9 @@ accept a half erased block: the words that the erase reached read as ones, the o
 - The models do not cover over-erased cells that disturb other blocks, data that fades with time,
   error correction codes, bus faults or the volatile cache of a device.
 - A write clears bits and an erase sets them. NAND flash, files and disks are not modelled.
-- A workload that loops without a flash call never ends. A loop with flash calls stops at the
-  operation limit (1 000 000 calls between two starts).
+- A workload that loops without a flash call never ends. After the operation limit (1 000 000
+  calls between two starts), each call fails. Rust code that ignores the errors panics at twice the
+  limit. C code that ignores them does not stop: brownout prints one message.
 - The workload and the check must not use threads of their own.
 - A `Drop` implementation that panics while another panic unwinds stops the process. brownout
   prints the case first, but there is no report.

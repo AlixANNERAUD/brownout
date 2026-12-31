@@ -125,11 +125,11 @@ unsafe extern "C" fn read(
     let Some(flash) = (unsafe { context.cast::<Nor>().as_mut() }) else {
         return INVALID;
     };
-    if length > flash.capacity() {
-        return refuse(flash);
-    }
     if buffer.is_null() && length > 0 {
         return INVALID;
+    }
+    if length > flash.capacity() {
+        return refuse(flash);
     }
     // The C buffer can be uninitialised, so it is not a Rust slice.
     let mut bytes = vec![0; length];
@@ -156,11 +156,11 @@ unsafe extern "C" fn write(
     let Some(flash) = (unsafe { context.cast::<Nor>().as_mut() }) else {
         return INVALID;
     };
-    if length > flash.capacity() {
-        return refuse(flash);
-    }
     if data.is_null() && length > 0 {
         return INVALID;
+    }
+    if length > flash.capacity() {
+        return refuse(flash);
     }
     let bytes = if length == 0 {
         &[]
@@ -215,6 +215,14 @@ mod tests {
             assert_eq!((callbacks.write)(ptr::null_mut(), 0, pointer, 8), INVALID);
             assert_eq!((callbacks.erase)(ptr::null_mut(), 0, 64), INVALID);
             assert_eq!((callbacks.read)(context, 0, ptr::null_mut(), 8), INVALID);
+            assert_eq!(
+                (callbacks.read)(context, 0, ptr::null_mut(), usize::MAX),
+                INVALID
+            );
+            assert_eq!(
+                (callbacks.write)(context, 0, ptr::null(), usize::MAX),
+                INVALID
+            );
             assert_eq!((callbacks.write)(context, 0, ptr::null(), 8), INVALID);
             assert_eq!((callbacks.read)(context, 0, ptr::null_mut(), 0), OK);
             assert_eq!((callbacks.write)(context, 0, ptr::null(), 0), OK);

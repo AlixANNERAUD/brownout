@@ -30,6 +30,9 @@ pub enum Weakness {
     IgnoresEraseError,
     /// It repairs a half written record by erasing the only copy.
     RepairsInPlace,
+    /// It takes each record with a good complement, also one that no write
+    /// makes.
+    TrustsComplement,
 }
 
 /// A log of one value in two erase blocks. A record is a sequence number, the
@@ -62,6 +65,7 @@ impl<'a> Store<'a> {
                 let valid = match weakness {
                     Weakness::NoCheck => sequence != 0xFFFF,
                     Weakness::TrailingMarker => sequence != 0xFFFF && record[4] == 0,
+                    Weakness::TrustsComplement => (0..4).all(|i| record[i] == !record[i + 4]),
                     // A half erased record can have a good complement: the
                     // erase first sets all cells to 0, then sets words to 1.
                     // No write makes these two sequence numbers.

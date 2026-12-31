@@ -428,9 +428,14 @@ impl Model {
                 _ => {
                     let found = &after[range.clone()];
                     if fault == Fault::Torn {
+                        // One step of the erase, ones or zeros, did the first
+                        // or the last part only.
+                        let zeros = vec![0; size];
                         assert!(
-                            is_split(found, &erased, &old, 0..size)
-                                || is_split(found, &old, &erased, 1..=size),
+                            [&erased, &zeros].into_iter().any(|step| {
+                                is_split(found, step, &old, 0..size)
+                                    || is_split(found, &old, step, 0..=size)
+                            }),
                             "a torn erase does the first or the last part only: {old:?} {found:?}"
                         );
                     }

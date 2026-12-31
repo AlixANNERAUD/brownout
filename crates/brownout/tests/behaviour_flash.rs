@@ -28,26 +28,33 @@ fn a_torn_write_can_stop_at_each_write_unit_boundary() {
 }
 
 #[test]
-fn a_torn_erase_can_erase_starts_of_other_sizes() {
-    let mut lengths = BTreeSet::new();
+fn a_torn_erase_can_erase_or_program_starts_of_other_sizes() {
+    let (mut erased, mut programmed) = (BTreeSet::new(), BTreeSet::new());
     for seed in 0..40 {
-        for variant in 3..16 {
+        for variant in 5..31 {
             let mut flash = Nor::new(1);
             flash.set_seed(seed);
-            flash.write(0, &[0; 64]).unwrap();
+            flash.write(0, &[0x0F; 64]).unwrap();
             flash.inject(1, Fault::Torn, variant);
             assert_eq!(flash.erase(0, 64), Err(Error::NoPower));
+            let first = flash.bytes()[0];
             let length = flash
                 .bytes()
                 .iter()
-                .take_while(|&&byte| byte == 0xFF)
+                .take_while(|&&byte| byte == first)
                 .count();
-            assert!(flash.bytes()[length..].iter().all(|&byte| byte == 0));
-            lengths.insert(length);
+            assert!(flash.bytes()[length..].iter().all(|&byte| byte == 0x0F));
+            match first {
+                0xFF => erased.insert(length),
+                0x00 => programmed.insert(length),
+                other => panic!("the first byte is {other:#04x}"),
+            };
         }
     }
     // From 2 parts of 4 bytes to all parts but 2.
-    assert_eq!(lengths, (2..=14).map(|parts| parts * 4).collect());
+    let lengths: BTreeSet<usize> = (2..=14).map(|parts| parts * 4).collect();
+    assert_eq!(erased, lengths);
+    assert_eq!(programmed, lengths);
 }
 
 /// Cuts an erase of zeros with unstable bits and counts the bits that do not

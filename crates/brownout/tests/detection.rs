@@ -222,3 +222,10 @@ fn a_recovery_that_works_once_fails_at_the_second_start() {
     let failure = report.failure().expect("the weakness was not found");
     assert_eq!(failure.phase(), Phase::SecondCheck, "{report}");
 }
+
+#[test]
+fn a_torn_erase_finds_a_store_that_trusts_the_complement_alone() {
+    // A cut in the first step of an erase leaves ones and then zeros.
+    let report = run(Weakness::TrustsComplement, runner(&[Fault::Torn]));
+    fails(&report, Fault::Torn);
+}

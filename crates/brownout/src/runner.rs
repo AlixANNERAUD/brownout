@@ -185,9 +185,14 @@ impl<const R: usize, const W: usize, const E: usize> Runner<R, W, E> {
     /// flash. Both cannot call [`Flash::power_cycle`] or [`Flash::inject`]. The
     /// check must call [`Changes::verify`] before its first change.
     ///
+    /// A run fails when the workload records changes and the check never calls
+    /// [`Changes::verify`], [`Changes::done`] or [`Changes::interrupted`].
+    ///
     /// With [`Fault::Worn`], a call can give [`Error::Worn`] while the power is
-    /// on. The workload can return that error. The check can return it too,
-    /// after it called [`Changes::verify`].
+    /// on. After such a call, the runner accepts each error that the workload
+    /// returns, because it cannot read the error type of the store. It does the
+    /// same for the check after [`Changes::verify`]. Use a panic for what must
+    /// not happen.
     ///
     /// [`Error::Worn`]: crate::Error::Worn
     pub fn run<S, A, B, X, Y>(&self, workload: A, check: B) -> Report
@@ -534,6 +539,15 @@ where
         run.recovery = flash.nor.trace().to_vec();
         if let Some(failure) = failure {
             run.failure = Some((Phase::Check, failure));
+            return run;
+        }
+        // A check that ignores the model would pass each case.
+        if case.is_none() && changes.not_compared() {
+            run.failure = Some((
+                Phase::Check,
+                "the workload recorded changes and the check did not compare them: call `Changes::verify`"
+                    .to_owned(),
+            ));
             return run;
         }
         flash.nor.restart();

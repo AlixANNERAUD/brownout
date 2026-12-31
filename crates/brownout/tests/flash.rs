@@ -172,7 +172,9 @@ fn a_torn_erase_erases_one_contiguous_part() {
     let header_survives = cut_erase(Fault::Torn, 1);
     assert_eq!(&header_survives[..4], [0; 4]);
     assert!(header_survives[4..].iter().all(|&byte| byte == 0xFF));
-    let tail_survives = cut_erase(Fault::Torn, 2);
+    let start_programmed = cut_erase(Fault::Torn, 2);
+    assert_eq!(start_programmed, [0; 64]);
+    let tail_survives = cut_erase(Fault::Torn, 4);
     assert!(tail_survives[..60].iter().all(|&byte| byte == 0xFF));
     assert_eq!(&tail_survives[60..], [0; 4]);
 }

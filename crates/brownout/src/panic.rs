@@ -45,15 +45,16 @@ fn install_hook() {
                 Some(location) => format!("{text}\nat {location}"),
                 None => text.to_owned(),
             };
-            // A panic while another one unwinds stops the process, so no report
-            // follows. The message goes to the error output at once, past the
+            // A panic in `Drop` while another one unwinds stops the process, so
+            // no report follows. A program that catches its own panics can
+            // also get here. The message goes to the error output at once, past the
             // capture of the test harness.
             MESSAGE.with_borrow(|first| {
                 if let Some(first) = first {
                     let case = CASE.with_borrow(Clone::clone);
                     let _ = writeln!(
                         std::io::stderr(),
-                        "brownout: a second panic in case {case}. A panic in `Drop` while another panic unwinds stops the process.\nfirst: {first}\nsecond: {message}"
+                        "brownout: a second panic in case {case}. If the process stops here, a `Drop` implementation panicked while the first panic unwound.\nfirst: {first}\nsecond: {message}"
                     );
                 }
             });

@@ -76,6 +76,11 @@ int counter_set(const brownout_flash_t *flash, uint16_t value)
         }
     }
 
+    /* 0xFFFF is the last sequence number: a half erased record has it. */
+    if (position.sequence + 1 >= UINT16_MAX) {
+        return BROWNOUT_INVALID;
+    }
+
     uint32_t record[2];
     record[0] = (position.sequence + 1) << 16 | value;
     record[1] = ~record[0];

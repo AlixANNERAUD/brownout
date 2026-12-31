@@ -388,6 +388,13 @@ impl Nor {
             &mut rng,
         );
         self.mark_written(range.start..range.start + reached);
+        // The part of a torn write that completed has clean levels.
+        if injection.fault == Fault::Torn && !self.marginal.is_empty() {
+            let done = &mut self.marginal[range.start..range.start + reached];
+            for (mask, &byte) in done.iter_mut().zip(bytes) {
+                *mask &= byte;
+            }
+        }
         if injection.fault == Fault::Worn {
             let blocks = range.start / self.erase_size..range.end.div_ceil(self.erase_size);
             self.worn.extend(blocks);
@@ -473,6 +480,9 @@ impl Nor {
             &mut rng,
         );
         self.mark_after_erase(start + reached.start..start + reached.end);
+        if injection.fault == Fault::Torn && !self.marginal.is_empty() {
+            self.marginal[start + reached.start..start + reached.end].fill(0);
+        }
         if !self.marginal.is_empty() {
             // The erase pulses give a changed bit a clean level again.
             let data = &self.data[range.clone()];

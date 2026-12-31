@@ -18,8 +18,9 @@ pub enum Fault {
     Cut,
     /// The power fails and one contiguous part of the operation is done.
     ///
-    /// A write programs its first bytes only. An erase erases its first or
-    /// its last part only.
+    /// A write programs its first bytes only. An erase erases one contiguous
+    /// part only, or programs one contiguous part to 0 and stops before the
+    /// rest.
     Torn,
     /// The power fails and a random subset of the bits is done.
     ///
@@ -144,7 +145,8 @@ pub(crate) fn variants(fault: Fault, traced: &Traced, units: Units, most: u32) -
         (Fault::Torn, Operation::Write { length, .. }) if changing >= 2 => {
             torn_write_points(length as usize, units.write)
         }
-        (Fault::Torn, Operation::Erase { length, .. }) if changing >= 1 => {
+        // Also on an erased block: the first step of the erase changes it.
+        (Fault::Torn, Operation::Erase { length, .. }) => {
             torn_erase_parts(length as usize, units.erase_part(length as usize))
         }
         (Fault::Torn, _) => 0,
@@ -193,33 +195,43 @@ fn torn_write_length(length: usize, unit: usize, variant: u32, seed: u64) -> usi
     }
 }
 
-/// The number of different contiguous parts that a torn erase can erase.
+/// The number of different states that one contiguous part of a torn erase can
+/// give.
 fn torn_erase_parts(length: usize, part: usize) -> u64 {
     let units = (length / part) as u64;
     match units {
         0 | 1 => 0,
-        2 => 2,
-        _ => units,
+        2 => 4,
+        _ => units * 2 - 1,
     }
 }
 
-/// The bytes of a block that a torn erase erases.
-fn torn_erase_range(length: usize, part: usize, variant: u32, seed: u64) -> Range<usize> {
+/// The bytes of a block that a torn erase changes, and their new value. The
+/// first step of an erase programs the cells to 0, the second one sets them to
+/// 1. A cut can stop each step after a contiguous part.
+fn torn_erase_range(length: usize, part: usize, variant: u32, seed: u64) -> (Range<usize>, u8) {
     let units = (length / part) as u64;
     match variant {
-        // Only the start: a header is gone, the rest stays.
-        0 => 0..part,
-        // All but the start: a header stays, the rest is gone.
-        1 => part..length,
-        // All but the end.
-        2 if units > 2 => 0..length - part,
+        // Only the start is erased: a header is gone, the rest stays.
+        0 => (0..part, 0xFF),
+        // All but the start is erased: a header stays.
+        1 => (part..length, 0xFF),
+        // Only the start is programmed to 0.
+        2 => (0..part, 0x00),
+        // All but the start is programmed to 0. On an erased block, the first
+        // word reads as ones and the next one as zeros.
+        3 => (part..length, 0x00),
+        // All but the end is erased.
+        4 if units > 2 => (0..length - part, 0xFF),
         // A start of another size, from 2 to `units - 2` parts.
         _ if units > 3 => {
             let total = units - 3;
-            let index = u64::from(variant.saturating_sub(3)) % total;
-            0..(spread(index, total, seed) as usize + 2) * part
+            let other = u64::from(variant.saturating_sub(5));
+            let index = (other / 2) % total;
+            let end = (spread(index, total, seed) as usize + 2) * part;
+            (0..end, if other % 2 == 0 { 0xFF } else { 0x00 })
         }
-        _ => 0..part,
+        _ => (0..part, 0xFF),
     }
 }
 
@@ -330,8 +342,8 @@ pub(crate) fn partial_erase(
         Fault::Torn => {
             let part = units.erase_part(length);
             if torn_erase_parts(length, part) > 0 {
-                let range = torn_erase_range(length, part, variant, order);
-                data[range.clone()].fill(0xFF);
+                let (range, value) = torn_erase_range(length, part, variant, order);
+                data[range.clone()].fill(value);
                 return range;
             }
         }
