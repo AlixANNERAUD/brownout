@@ -275,6 +275,16 @@ impl Nor {
         Some((injection, rng))
     }
 
+    /// The order in which the variants of one fault take their states. It does
+    /// not depend on the variant, so each variant takes another state.
+    fn order(&self, injection: Injection) -> u64 {
+        Rng::new(
+            self.seed,
+            &[injection.operation as u64, injection.fault as u64],
+        )
+        .next()
+    }
+
     fn units(&self) -> Units {
         Units {
             write: self.write_size,
@@ -348,6 +358,7 @@ impl Nor {
             return Ok(());
         };
         let units = self.units();
+        let order = self.order(injection);
         match injection.fault {
             Fault::Cut => return self.cut(),
             Fault::BitFlip => {
@@ -373,6 +384,7 @@ impl Nor {
             injection.fault,
             injection.variant,
             units,
+            order,
             &mut rng,
         );
         self.mark_written(range.start..range.start + reached);
@@ -450,12 +462,14 @@ impl Nor {
             Fault::Torn | Fault::Bits | Fault::Worn => {}
         }
         let units = self.units();
+        let order = self.order(injection);
         let before = self.data[range.clone()].to_vec();
         let reached = partial_erase(
             &mut self.data[range.clone()],
             injection.fault,
             injection.variant,
             units,
+            order,
             &mut rng,
         );
         self.mark_after_erase(start + reached.start..start + reached.end);

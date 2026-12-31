@@ -293,11 +293,12 @@ pub(crate) fn partial_write(
     fault: Fault,
     variant: u32,
     units: Units,
+    order: u64,
     rng: &mut Rng,
 ) -> usize {
     match fault {
         Fault::Torn if data.len() >= 2 => {
-            let done = torn_write_length(data.len(), units.write, variant, rng.next());
+            let done = torn_write_length(data.len(), units.write, variant, order);
             data[..done].copy_from_slice(&target[..done]);
             return done;
         }
@@ -321,6 +322,7 @@ pub(crate) fn partial_erase(
     fault: Fault,
     variant: u32,
     units: Units,
+    order: u64,
     rng: &mut Rng,
 ) -> Range<usize> {
     let length = data.len();
@@ -328,7 +330,7 @@ pub(crate) fn partial_erase(
         Fault::Torn => {
             let part = units.erase_part(length);
             if torn_erase_parts(length, part) > 0 {
-                let range = torn_erase_range(length, part, variant, rng.next());
+                let range = torn_erase_range(length, part, variant, order);
                 data[range.clone()].fill(0xFF);
                 return range;
             }

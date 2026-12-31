@@ -220,3 +220,38 @@ fn the_report_says_that_a_second_write_was_permitted() {
     let text = two_words(&Runner::new(Nor::new(1).write_once()), |_| ()).to_string();
     assert!(!text.contains("write_once"), "{text}");
 }
+
+#[test]
+fn each_torn_variant_of_one_operation_is_another_state() {
+    for seed in 0..20 {
+        // A write of 16 bytes can stop after 15, 1, 4, 8 and 12 bytes.
+        let writes: Vec<[u8; 16]> = (0..5)
+            .map(|variant| {
+                let mut flash = Nor::new(1);
+                flash.set_seed(seed);
+                flash.inject(1, Fault::Torn, variant);
+                assert_eq!(flash.write(0, &[0; 16]), Err(Error::NoPower));
+                flash.power_cycle();
+                read(&mut flash, 0)
+            })
+            .collect();
+        for (index, state) in writes.iter().enumerate() {
+            assert!(!writes[..index].contains(state), "write, seed {seed}");
+        }
+        // A block of 16 units has 16 torn states. The first 5 differ.
+        let erases: Vec<[u8; 64]> = (0..5)
+            .map(|variant| {
+                let mut flash = Nor::new(1);
+                flash.set_seed(seed);
+                flash.write(0, &[0; 64]).unwrap();
+                flash.inject(1, Fault::Torn, variant);
+                assert_eq!(flash.erase(0, 64), Err(Error::NoPower));
+                flash.power_cycle();
+                read(&mut flash, 0)
+            })
+            .collect();
+        for (index, state) in erases.iter().enumerate() {
+            assert!(!erases[..index].contains(state), "erase, seed {seed}");
+        }
+    }
+}
