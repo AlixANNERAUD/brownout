@@ -214,12 +214,16 @@ jobs:
 
       - uses: jdx/mise-action@v5
 
-      - uses: jdx/mr-boxington-action@v1
-        with:
-          cache-key-suffix: fuzz
-
       - name: Install Rust Nightly
         run: rustup toolchain install nightly --profile minimal
+
+      # The compiler cache starts the stable compiler, which refuses the flags
+      # of the fuzz build.
+      - name: Use the Nightly Compiler without the Cache
+        run: |
+          echo "RUSTUP_TOOLCHAIN=nightly" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+          echo "RUSTC=$(rustup which rustc --toolchain nightly)" >> "$GITHUB_ENV"
 
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@v2
