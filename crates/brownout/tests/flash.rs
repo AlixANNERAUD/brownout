@@ -179,7 +179,7 @@ fn a_torn_erase_erases_one_contiguous_part() {
 
 #[test]
 fn a_partial_erase_leaves_bytes_that_are_neither_old_nor_erased() {
-    let bytes = cut_erase(Fault::Bits, 0);
+    let bytes = cut_erase(Fault::Bits, 4);
     assert!(bytes.iter().any(|&byte| byte != 0 && byte != 0xFF));
 }
 
@@ -228,7 +228,7 @@ fn a_write_of_zero_makes_an_unstable_bit_stable() {
 fn a_worn_block_fails_and_the_power_stays_on() {
     let mut flash = Nor::new(2);
     flash.write(0, &[0; 64]).unwrap();
-    flash.inject(1, Fault::Worn, 0);
+    flash.inject(1, Fault::Worn, 4);
     assert_eq!(flash.erase(0, 64), Err(Error::Worn));
     assert!(flash.is_powered());
     let partial = read(&mut flash, 0, 64);

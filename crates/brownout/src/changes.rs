@@ -17,6 +17,7 @@ pub struct Changes<S> {
     done: S,
     interrupted: Option<S>,
     powered: Arc<AtomicBool>,
+    verified: bool,
 }
 
 impl<S: Clone + PartialEq + Debug> Changes<S> {
@@ -28,7 +29,18 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
             done: S::default(),
             interrupted: None,
             powered,
+            verified: false,
         }
+    }
+
+    /// Starts a new part of a case: [`was_verified`](Self::was_verified) is
+    /// false again.
+    pub(crate) fn begin_part(&mut self) {
+        self.verified = false;
+    }
+
+    pub(crate) fn was_verified(&self) -> bool {
+        self.verified
     }
 
     fn has_power(&self) -> bool {
@@ -41,14 +53,19 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
     ///
     /// A change that fails with the power on, on a worn block for example, is
     /// also interrupted: the check accepts the store with or without it. Stop
-    /// the workload there, because the next change starts from the state
-    /// without it.
+    /// the workload there.
     ///
     /// Several calls to the store that become durable together are one change.
     ///
     /// # Errors
     ///
     /// The result of `operation`.
+    ///
+    /// # Panics
+    ///
+    /// If an earlier change failed or was interrupted and
+    /// [`verify`](Self::verify) did not run since: the store can hold that
+    /// change or not. A check must call `verify` before its first change.
     pub fn change<T, E>(
         &mut self,
         update: impl FnOnce(&mut S),
@@ -58,6 +75,10 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
         if !self.has_power() {
             return operation();
         }
+        assert!(
+            self.interrupted.is_none(),
+            "an earlier change failed or was interrupted: call `verify` before the next change"
+        );
         let mut next = self.done.clone();
         update(&mut next);
         self.interrupted = Some(next);
@@ -93,6 +114,7 @@ impl<S: Clone + PartialEq + Debug> Changes<S> {
         if !self.has_power() {
             return;
         }
+        self.verified = true;
         if found == self.done {
             self.interrupted = None;
         } else if self.interrupted.as_ref() == Some(&found) {

@@ -11,7 +11,8 @@ use crate::fault::{Fault, Operation};
 pub enum Phase {
     /// The workload, with the power on.
     Workload,
-    /// The second recovery was planned but the first did not run as before.
+    /// The interrupted recovery, when it failed with the power on. Only a
+    /// replay string whose second fault keeps the power on leads here.
     Recovery,
     /// The check at the first start after the fault.
     Check,
@@ -132,6 +133,13 @@ pub struct Report {
     pub(crate) failed: u64,
     pub(crate) failure: Option<Failure>,
     pub(crate) replayed: bool,
+    /// A replay string named another run: that name and the name of this run.
+    pub(crate) other_replay: Option<(String, String)>,
+    /// The first cuts whose recoveries the second cuts come from.
+    pub(crate) first_cuts: usize,
+    /// Cases that did not run can be simpler than the failed one.
+    pub(crate) maybe_not_simplest: bool,
+    pub(crate) write_once: bool,
     pub(crate) faults: Vec<Fault>,
     pub(crate) variants: u32,
     pub(crate) limit: usize,
@@ -204,7 +212,12 @@ impl Report {
             Some(case) => {
                 writeln!(
                     f,
-                    "  simplest failed case: {} at operation {} of {}{}",
+                    "  simplest failed case{}: {} at operation {} of {}{}",
+                    if self.maybe_not_simplest {
+                        " that ran"
+                    } else {
+                        ""
+                    },
                     case.cut.fault.name(),
                     case.cut.operation,
                     self.operations,
@@ -251,6 +264,12 @@ impl fmt::Display for Report {
         if let Some(failure) = &self.failure {
             self.write_failure(f, failure)?;
         }
+        if let Some((other, name)) = &self.other_replay {
+            writeln!(
+                f,
+                "  the replay string names `{other}`, and this run is `{name}`: each case of this run ran"
+            )?;
+        }
         if self.replayed || self.operations == 0 || self.single.possible == 0 {
             return Ok(());
         }
@@ -274,7 +293,14 @@ impl fmt::Display for Report {
             )?;
         }
         match self.double {
-            Some(double) => write_coverage(f, "second cuts", double, self.limit)?,
+            Some(double) => {
+                write_coverage(f, "second cuts", double, self.limit)?;
+                writeln!(
+                    f,
+                    "  second cuts come from the recoveries of {} first cuts",
+                    self.first_cuts
+                )?;
+            }
             None if self.second_cut => {
                 writeln!(f, "  second cuts: not run, a single cut already fails")?;
             }
@@ -288,6 +314,9 @@ impl fmt::Display for Report {
         write!(f, "  not covered: other partial states than these variants")?;
         if !absent.is_empty() {
             write!(f, ", the faults {}", absent.join(", "))?;
+        }
+        if !self.write_once {
+            write!(f, ", a refused second write (see Flash::write_once)")?;
         }
         Ok(())
     }

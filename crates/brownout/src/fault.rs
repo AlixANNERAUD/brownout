@@ -24,7 +24,12 @@ pub enum Fault {
     /// The power fails and a random subset of the bits is done.
     ///
     /// An erase first programs its cells to 0, then erases them. A cut erase
-    /// can therefore set bits to 1 or clear bits to 0.
+    /// can therefore set bits to 1, clear bits to 0, change only a few bits or
+    /// leave each bit at 0.
+    ///
+    /// A cut write of several units can have bits of a later unit without the
+    /// bits of an earlier one. Parts that program in order cannot do that, and
+    /// the traits do not say that a part programs in order.
     Bits,
     /// The power fails at the end of the operation. Some bits are marginal:
     /// each read of such a bit gives a random value.
@@ -35,7 +40,8 @@ pub enum Fault {
     /// each later erase of the block fails without a change. Writes to the
     /// block still clear bits, as on a real part. The power stays on.
     Worn,
-    /// The power fails before the operation and one programmed bit changes.
+    /// The power fails before the operation and one bit of a programmed byte
+    /// changes.
     BitFlip,
 }
 
@@ -112,6 +118,8 @@ impl fmt::Display for Operation {
 pub(crate) struct Traced {
     pub(crate) operation: Operation,
     pub(crate) changing: u64,
+    /// A hash of the data of a write, to compare two runs.
+    pub(crate) data: u64,
 }
 
 /// Sizes that change what the fault models do.
@@ -127,8 +135,8 @@ impl Units {
     }
 }
 
-/// The number of different states that `fault` can give for one operation,
-/// at most `most`.
+/// The number of variants of `fault` for one operation, at most `most`. A
+/// variant of random bits is a draw, so two variants can give the same state.
 pub(crate) fn variants(fault: Fault, traced: &Traced, units: Units, most: u32) -> u32 {
     let changing = traced.changing;
     let count: u64 = match (fault, traced.operation) {
@@ -221,6 +229,7 @@ enum Density {
     Few,
     Half,
     Most,
+    All,
 }
 
 impl Density {
@@ -230,6 +239,7 @@ impl Density {
             Density::Few => a & b & c & d,
             Density::Half => a,
             Density::Most => a | b | c | d,
+            Density::All => 0xFF,
         }
     }
 }
@@ -266,7 +276,7 @@ fn move_some_bits(data: &mut [u8], target: &[u8], density: Density, rng: &mut Rn
         *byte ^= (*byte ^ goal) & density.mask(rng);
     }
     let total = differing_bits(&old, target);
-    if total < 2 {
+    if total < 2 || matches!(density, Density::All) {
         return;
     }
     let moved = differing_bits(&old, data);
@@ -276,6 +286,7 @@ fn move_some_bits(data: &mut [u8], target: &[u8], density: Density, rng: &mut Rn
 }
 
 /// Applies a cut write. `target` is what the write gives when it completes.
+/// The result is the number of bytes that the write reached.
 pub(crate) fn partial_write(
     data: &mut [u8],
     target: &[u8],
@@ -283,11 +294,12 @@ pub(crate) fn partial_write(
     variant: u32,
     units: Units,
     rng: &mut Rng,
-) {
+) -> usize {
     match fault {
         Fault::Torn if data.len() >= 2 => {
             let done = torn_write_length(data.len(), units.write, variant, rng.next());
             data[..done].copy_from_slice(&target[..done]);
+            return done;
         }
         Fault::Bits | Fault::Worn => {
             let density = match variant % 3 {
@@ -297,38 +309,49 @@ pub(crate) fn partial_write(
             };
             move_some_bits(data, target, density, rng);
         }
-        _ => {}
+        _ => return 0,
     }
+    data.len()
 }
 
-/// Applies a cut erase of one block.
+/// Applies a cut erase of one block. The result is the part of the block that
+/// the erase reached.
 pub(crate) fn partial_erase(
     data: &mut [u8],
     fault: Fault,
     variant: u32,
     units: Units,
     rng: &mut Rng,
-) {
+) -> Range<usize> {
     let length = data.len();
     match fault {
         Fault::Torn => {
             let part = units.erase_part(length);
             if torn_erase_parts(length, part) > 0 {
                 let range = torn_erase_range(length, part, variant, rng.next());
-                data[range].fill(0xFF);
+                data[range.clone()].fill(0xFF);
+                return range;
             }
         }
         Fault::Bits | Fault::Worn => {
-            // Variant 1 stops in the step that programs the block to 0.
-            let (goal, density) = match variant % 3 {
-                0 => (0xFF, Density::Half),
-                1 => (0x00, Density::Half),
-                _ => (0xFF, Density::Most),
+            // The cells are first programmed to 0, then erased. The first
+            // variants are the states that a store confuses most easily.
+            let (goal, density) = match variant % 5 {
+                // Between the two steps: each cell is programmed.
+                0 => (0x00, Density::All),
+                // The first step just started: the old content is almost there.
+                1 => (0x00, Density::Few),
+                // The second step almost ended.
+                2 => (0xFF, Density::Most),
+                3 => (0x00, Density::Half),
+                _ => (0xFF, Density::Half),
             };
             move_some_bits(data, &vec![goal; length], density, rng);
+            return 0..length;
         }
         _ => {}
     }
+    0..0
 }
 
 /// Selects the marginal bits among the bits that an operation changed.

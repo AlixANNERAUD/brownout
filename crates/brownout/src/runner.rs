@@ -1,6 +1,7 @@
 //! Runs a workload once for each case and checks the result.
 
 use core::fmt::Debug;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -9,7 +10,7 @@ use crate::case::{Case, Replay, Step};
 use crate::changes::Changes;
 use crate::fault::{Fault, Operation, Traced, Units, variants};
 use crate::flash::{DEFAULT_OPERATION_LIMIT, Flash};
-use crate::panic::catch;
+use crate::panic::{catch, set_case};
 use crate::report::{Coverage, Failure, Phase, Report};
 use crate::rng::spread;
 
@@ -18,6 +19,19 @@ const VARIABLE: &str = "BROWNOUT_CASE";
 
 /// The largest number of variants of one fault at one operation.
 const MOST_VARIANTS: u32 = 64;
+
+thread_local! {
+    /// The number of runs without a name in this thread.
+    static UNNAMED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A name without the number of the run.
+fn base(name: &str) -> &str {
+    match name.rsplit_once('#') {
+        Some((base, number)) if number.bytes().all(|byte| byte.is_ascii_digit()) => base,
+        _ => name,
+    }
+}
 
 /// What a workload or a check returns: `()`, or a `Result` when it uses `?`.
 pub trait Outcome {
@@ -78,13 +92,13 @@ impl<const R: usize, const W: usize, const E: usize> Runner<R, W, E> {
     /// A runner that starts each case from a copy of `flash`.
     ///
     /// The faults are [`Fault::Cut`], [`Fault::Torn`] and [`Fault::Bits`], with
-    /// at most 3 variants, no second cut, at most 10 000 cases, seed 0 and one
+    /// at most 5 variants, no second cut, at most 10 000 cases, seed 0 and one
     /// thread for each processor.
     pub fn new(flash: Flash<R, W, E>) -> Self {
         Runner {
             flash,
             faults: vec![Fault::Cut, Fault::Torn, Fault::Bits],
-            variants: 3,
+            variants: 5,
             second_cut: false,
             limit: 10_000,
             seed: 0,
@@ -115,9 +129,10 @@ impl<const R: usize, const W: usize, const E: usize> Runner<R, W, E> {
         self
     }
 
-    /// The largest number of cases. Above it, the runner takes a sample. With
-    /// [`second_cut`](Self::second_cut), a quarter of it or more is for second
-    /// cuts.
+    /// The largest number of cases of the sample. Above it, the runner takes a
+    /// sample. With [`second_cut`](Self::second_cut), a quarter of it or more
+    /// is for second cuts. After a failure in a sample, the runner also runs up
+    /// to this number of simpler cases that the sample left out.
     pub fn limit(mut self, limit: usize) -> Self {
         self.limit = limit.max(1);
         self
@@ -144,7 +159,8 @@ impl<const R: usize, const W: usize, const E: usize> Runner<R, W, E> {
     }
 
     /// The name of this runner in replay strings. The default is the name of
-    /// the test.
+    /// the test, with `#2`, `#3` and so on for the next runs of the same
+    /// thread.
     pub fn name(mut self, name: &str) -> Self {
         self.name = Some(name.to_owned());
         self
@@ -165,7 +181,15 @@ impl<const R: usize, const W: usize, const E: usize> Runner<R, W, E> {
     ///
     /// Both can use `unwrap` and `assert`: a panic with the power on fails the
     /// case, and a panic after the cut does not count. Both must do the same
-    /// flash operations each time they run on the same flash.
+    /// flash operations, with the same data, each time they run on the same
+    /// flash. Both cannot call [`Flash::power_cycle`] or [`Flash::inject`]. The
+    /// check must call [`Changes::verify`] before its first change.
+    ///
+    /// With [`Fault::Worn`], a call can give [`Error::Worn`] while the power is
+    /// on. The workload can return that error. The check can return it too,
+    /// after it called [`Changes::verify`].
+    ///
+    /// [`Error::Worn`]: crate::Error::Worn
     pub fn run<S, A, B, X, Y>(&self, workload: A, check: B) -> Report
     where
         S: Clone + PartialEq + Debug + Default,
@@ -174,10 +198,24 @@ impl<const R: usize, const W: usize, const E: usize> Runner<R, W, E> {
         X: Outcome,
         Y: Outcome,
     {
+        let thread = thread::current();
+        let test_name = thread.name().filter(|&name| name != "main");
+        let name = self.name.clone().unwrap_or_else(|| {
+            let run = UNNAMED.get().saturating_add(1);
+            UNNAMED.set(run);
+            let name = test_name.unwrap_or("main");
+            if run == 1 {
+                name.to_owned()
+            } else {
+                format!("{name}#{run}")
+            }
+        });
         let test = Test {
             runner: self,
             workload,
             check,
+            name,
+            test: test_name.map(str::to_owned),
             state: core::marker::PhantomData,
         };
         test.run()
@@ -188,6 +226,10 @@ struct Test<'a, const R: usize, const W: usize, const E: usize, S, A, B> {
     runner: &'a Runner<R, W, E>,
     workload: A,
     check: B,
+    /// The name of this run in replay strings.
+    name: String,
+    /// The name of the test, when the run is in a test.
+    test: Option<String>,
     state: core::marker::PhantomData<fn() -> S>,
 }
 
@@ -344,7 +386,7 @@ fn same_start(first: &[Traced], second: &[Traced], count: usize) -> bool {
         trace
             .iter()
             .take(count)
-            .map(|one| one.operation)
+            .map(|one| (one.operation, one.data))
             .collect::<Vec<_>>()
     };
     first.len() >= count && operations(first) == operations(second)
@@ -387,6 +429,12 @@ where
         run: impl FnOnce(&mut Flash<R, W, E>) -> Option<String>,
     ) -> Option<String> {
         let result = catch(|| run(&mut *flash));
+        if !flash.nor.is_managed() {
+            return Some(
+                "the workload or check replaced the flash: it must use the one that it gets"
+                    .to_owned(),
+            );
+        }
         // After a cut the program does not run on a real device.
         if !flash.is_powered() {
             return None;
@@ -406,7 +454,8 @@ where
     /// Runs one case, or the run without a fault when `case` is `None`.
     fn case(&self, case: Option<Case>, seed: u64) -> Run {
         let mut flash = self.runner.flash.clone();
-        flash.power_cycle();
+        flash.nor.restart();
+        flash.nor.manage();
         flash.set_seed(seed);
         flash.set_operation_limit(self.runner.operation_limit);
         let mut changes: Changes<S> = Changes::new(flash.nor.power());
@@ -418,33 +467,47 @@ where
         };
 
         if let Some(case) = case {
-            flash.inject(case.cut.operation, case.cut.fault, case.cut.variant);
+            flash
+                .nor
+                .inject(case.cut.operation, case.cut.fault, case.cut.variant);
         }
+        set_case(case.map_or_else(
+            || "without a fault".to_owned(),
+            |case| format!("{}@{seed}:{case}", self.name),
+        ));
         let failure = Self::part(&mut flash, |flash| {
-            (self.workload)(flash, &mut changes).into_error()
+            let error = (self.workload)(flash, &mut changes).into_error();
+            // A store can report that a block is worn out.
+            error.filter(|_| !flash.nor.met_worn())
         });
         run.workload = flash.nor.trace().to_vec();
         if case.is_some() && flash.nor.has_pending_fault() {
-            run.failure = Some((
-                Phase::Setup,
-                format!(
-                    "the workload did {} writes and erases, fewer than before: it must do the same operations in each run",
-                    run.workload.len()
-                ),
-            ));
+            let mut message = format!(
+                "the workload did {} writes and erases, fewer than before: it must do the same operations in each run",
+                run.workload.len()
+            );
+            if let Some(failure) = failure {
+                message = format!("{message}\n{failure}");
+            }
+            run.failure = Some((Phase::Setup, message));
             return run;
         }
         if let Some(failure) = failure {
             run.failure = Some((Phase::Workload, failure));
             return run;
         }
-        flash.power_cycle();
+        flash.nor.restart();
 
         let check = |flash: &mut Flash<R, W, E>, changes: &mut Changes<S>| {
-            Self::part(flash, |flash| (self.check)(flash, changes).into_error())
+            changes.begin_part();
+            Self::part(flash, |flash| {
+                let error = (self.check)(flash, changes).into_error();
+                // Only after `verify`, or the content was never checked.
+                error.filter(|_| !(flash.nor.met_worn() && changes.was_verified()))
+            })
         };
         if let Some(then) = case.and_then(|case| case.then) {
-            flash.inject(then.operation, then.fault, then.variant);
+            flash.nor.inject(then.operation, then.fault, then.variant);
             let failure = check(&mut flash, &mut changes);
             run.second_operation = flash
                 .nor
@@ -464,7 +527,7 @@ where
                 run.failure = Some((Phase::Recovery, failure));
                 return run;
             }
-            flash.power_cycle();
+            flash.nor.restart();
         }
 
         let failure = check(&mut flash, &mut changes);
@@ -473,7 +536,7 @@ where
             run.failure = Some((Phase::Check, failure));
             return run;
         }
-        flash.power_cycle();
+        flash.nor.restart();
         run.failure = check(&mut flash, &mut changes).map(|failure| (Phase::SecondCheck, failure));
         run
     }
@@ -507,6 +570,10 @@ where
             failed: 0,
             failure: None,
             replayed: false,
+            other_replay: None,
+            first_cuts: 0,
+            maybe_not_simplest: false,
+            write_once: runner.flash.nor.is_write_once(),
             faults: runner.faults.clone(),
             variants: runner.variants,
             limit: runner.limit,
@@ -516,13 +583,6 @@ where
 
     fn run(&self) -> Report {
         let runner = self.runner;
-        let thread = thread::current();
-        let test = thread.name().filter(|&name| name != "main");
-        let name = runner
-            .name
-            .clone()
-            .unwrap_or_else(|| test.unwrap_or("main").to_owned());
-
         // The replay string can select another runner of the same program.
         let text = runner
             .replay
@@ -542,10 +602,27 @@ where
                 });
                 return report;
             }
-            Some(Ok(replay)) if replay.name == name => Some(replay),
-            _ => None,
+            Some(Ok(replay)) => Some(replay),
+            None => None,
+        };
+        // A string given to this runner can come from another run of the same
+        // test. The environment variable selects one run.
+        let selected = |replay: &Replay| {
+            if runner.replay.is_some() {
+                base(&replay.name) == base(&self.name)
+            } else {
+                replay.name == self.name
+            }
+        };
+        let (replay, other_replay) = match replay {
+            Some(replay) if selected(&replay) => (Some(replay), None),
+            Some(replay) => (None, Some((replay.name, self.name.clone()))),
+            None => (None, None),
         };
         let seed = replay.as_ref().map_or(runner.seed, |replay| replay.seed);
+        let name = replay
+            .as_ref()
+            .map_or_else(|| self.name.clone(), |replay| replay.name.clone());
 
         let baseline = self.case(None, seed);
         let trace = baseline.workload.clone();
@@ -563,12 +640,13 @@ where
                     seed,
                     case,
                 }),
-                test: test.map(str::to_owned),
+                test: self.test.clone(),
             };
         let setup = |message: String| failure_of(None, Phase::Setup, message, None);
 
         let mut report = self.empty_report(trace.len());
         report.seed = seed;
+        report.other_replay = other_replay;
         if let Some((phase, message)) = baseline.failure {
             report.failure = Some(failure_of(None, phase, message, None));
             return report;
@@ -591,11 +669,12 @@ where
             }
             let run = self.compare(case, seed, &trace);
             report.replayed = true;
+            let steps = Steps::new(&trace, &runner.faults, Self::units(), runner.variants);
             report.single = Coverage {
                 run: 1,
-                possible: 1,
+                possible: steps.total.max(1),
             };
-            report.cut_operations = trace.len();
+            report.cut_operations = 1;
             report.failed = u64::from(run.failure.is_some());
             report.failure = run.failure.map(|(phase, message)| {
                 failure_of(Some(case), phase, message, run.second_operation)
@@ -615,6 +694,13 @@ where
             .into_iter()
             .map(|cut| Case { cut, then: None })
             .collect();
+        if cases.is_empty() {
+            report.failure = Some(setup(format!(
+                "the run has no case: the faults give no state for the {} writes and erases of the workload",
+                trace.len()
+            )));
+            return report;
+        }
         report.single = Coverage {
             run: cases.len() as u64,
             possible: steps.total,
@@ -645,15 +731,21 @@ where
             if report.single.run < report.single.possible {
                 let worst = *worst;
                 let sampled: BTreeSet<Step> = cases.iter().map(|case| case.cut).collect();
-                let simpler: Vec<Case> = (0..steps.total)
+                let mut left_out = (0..steps.total)
                     .map(|index| steps.get(index))
                     .take_while(|&step| step < worst.cut)
-                    .filter(|step| !sampled.contains(step))
+                    .filter(|step| !sampled.contains(step));
+                let simpler: Vec<Case> = left_out
+                    .by_ref()
                     .take(runner.limit)
                     .map(|cut| Case { cut, then: None })
                     .collect();
+                report.maybe_not_simplest = left_out.next().is_some();
                 let results = parallel(&simpler, runner.threads, |&case| {
-                    self.compare(case, seed, &trace)
+                    let mut run = self.compare(case, seed, &trace);
+                    run.workload = Vec::new();
+                    run.recovery = Vec::new();
+                    run
                 });
                 for (&case, run) in simpler.iter().zip(results) {
                     report.single.run += 1;
@@ -663,7 +755,17 @@ where
             }
         } else if runner.second_cut {
             let rest = limit.saturating_sub(report.single.run);
-            report.double = Some(self.second_cuts(&recoveries, rest, seed, &trace, &mut failures));
+            report.first_cuts = recoveries.len();
+            let double = self.second_cuts(&recoveries, rest, seed, &trace, &mut failures);
+            // With two cuts, cases that did not run can be simpler.
+            let sampled =
+                double.run < double.possible || report.single.run < report.single.possible;
+            report.maybe_not_simplest = sampled
+                && failures
+                    .simplest
+                    .as_ref()
+                    .is_some_and(|(case, _)| case.then.is_some());
+            report.double = Some(double);
         }
 
         report.cut_operations = cut_operations.len();
@@ -741,6 +843,7 @@ mod tests {
                 length: 16,
             },
             changing,
+            data: 0,
         };
         // Operations with more and fewer faults and variants.
         let trace = [traced(64), traced(0), traced(1), traced(64), traced(2)];

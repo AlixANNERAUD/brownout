@@ -88,6 +88,10 @@ pub(crate) struct Nor {
     trace: Vec<Traced>,
     injection: Option<Injection>,
     fault: Option<Fault>,
+    /// A runner has this flash: the caller cannot plan faults or restart it.
+    managed: bool,
+    /// A call gave [`Error::Worn`] since the last restart.
+    met_worn: bool,
     calls: u64,
     limit: u64,
 }
@@ -109,6 +113,9 @@ impl Clone for Nor {
             trace: self.trace.clone(),
             injection: self.injection,
             fault: self.fault,
+            // A copy is not the flash of the runner.
+            managed: false,
+            met_worn: self.met_worn,
             calls: self.calls,
             limit: self.limit,
         }
@@ -135,6 +142,8 @@ impl Nor {
             trace: Vec::new(),
             injection: None,
             fault: None,
+            managed: false,
+            met_worn: false,
             calls: 0,
             limit: DEFAULT_OPERATION_LIMIT,
         }
@@ -161,6 +170,23 @@ impl Nor {
         self.noise = Rng::new(seed, &[u64::MAX]);
     }
 
+    /// Gives this flash to a runner. See [`Flash::power_cycle`].
+    pub(crate) fn manage(&mut self) {
+        self.managed = true;
+    }
+
+    pub(crate) fn is_managed(&self) -> bool {
+        self.managed
+    }
+
+    pub(crate) fn met_worn(&self) -> bool {
+        self.met_worn
+    }
+
+    pub(crate) fn is_write_once(&self) -> bool {
+        !self.written.is_empty()
+    }
+
     /// Reports whether the planned fault did not occur yet.
     pub(crate) fn has_pending_fault(&self) -> bool {
         self.injection.is_some()
@@ -183,8 +209,8 @@ impl Nor {
         self.calls > self.limit
     }
 
-    /// Checks that each call needs.
-    fn begin(&mut self) -> Result<(), Error> {
+    /// Counts one call, and checks what each call needs.
+    pub(crate) fn begin(&mut self) -> Result<(), Error> {
         self.calls = self.calls.saturating_add(1);
         if !self.is_powered() {
             return Err(Error::NoPower);
@@ -223,10 +249,16 @@ impl Nor {
     }
 
     /// Adds the operation to the trace and gives the fault that hits it.
-    fn record(&mut self, operation: Operation, changing: u64) -> Option<(Injection, Rng)> {
+    fn record(
+        &mut self,
+        operation: Operation,
+        changing: u64,
+        data: u64,
+    ) -> Option<(Injection, Rng)> {
         self.trace.push(Traced {
             operation,
             changing,
+            data,
         });
         let number = self.trace.len();
         let injection = self.injection.filter(|one| one.operation == number)?;
@@ -254,6 +286,22 @@ impl Nor {
             let units = range.start / self.write_size..range.end.div_ceil(self.write_size);
             self.written[units].fill(true);
         }
+    }
+
+    /// After a cut erase, a write unit of a write-once flash accepts a write
+    /// when it reads as erased.
+    fn mark_after_erase(&mut self, range: Range<usize>) {
+        if !self.written.is_empty() {
+            for unit in range.start / self.write_size..range.end / self.write_size {
+                let bytes = &self.data[unit * self.write_size..(unit + 1) * self.write_size];
+                self.written[unit] = bytes.iter().any(|&byte| byte != 0xFF);
+            }
+        }
+    }
+
+    fn worn_error(&mut self) -> Error {
+        self.met_worn = true;
+        Error::Worn
     }
 
     fn set_marginal(&mut self, start: usize, mask: &[u8]) {
@@ -295,8 +343,8 @@ impl Nor {
             offset,
             length: bytes.len() as u32,
         };
-        let Some((injection, mut rng)) = self.record(operation, changing) else {
-            self.complete_write(range, &target);
+        let Some((injection, mut rng)) = self.record(operation, changing, hash(bytes)) else {
+            self.complete_write(range, &target, bytes);
             return Ok(());
         };
         let units = self.units();
@@ -313,14 +361,13 @@ impl Nor {
                     injection.variant,
                     &mut rng,
                 );
-                self.complete_write(range.clone(), &target);
+                self.complete_write(range.clone(), &target, bytes);
                 self.set_marginal(range.start, &mask);
                 return self.cut();
             }
             Fault::Torn | Fault::Bits | Fault::Worn => {}
         }
-        let before = self.data[range.clone()].to_vec();
-        partial_write(
+        let reached = partial_write(
             &mut self.data[range.clone()],
             &target,
             injection.fault,
@@ -328,30 +375,21 @@ impl Nor {
             units,
             &mut rng,
         );
-        // A torn write never reached the units after the last changed byte.
-        let reached = if injection.fault == Fault::Torn {
-            before
-                .iter()
-                .zip(&self.data[range.clone()])
-                .rposition(|(a, b)| a != b)
-                .map_or(0, |last| last + 1)
-        } else {
-            range.len()
-        };
         self.mark_written(range.start..range.start + reached);
         if injection.fault == Fault::Worn {
             let blocks = range.start / self.erase_size..range.end.div_ceil(self.erase_size);
             self.worn.extend(blocks);
-            return Err(Error::Worn);
+            return Err(self.worn_error());
         }
         self.cut()
     }
 
-    fn complete_write(&mut self, range: Range<usize>, target: &[u8]) {
+    fn complete_write(&mut self, range: Range<usize>, target: &[u8], bytes: &[u8]) {
         if !self.marginal.is_empty() {
-            // A bit that the write programs to 0 is no longer marginal.
-            for (mask, &new) in self.marginal[range.clone()].iter_mut().zip(target) {
-                *mask &= new;
+            // A bit that the write programs to 0 is no longer marginal. A 1 in
+            // the data does not touch the cell.
+            for (mask, &byte) in self.marginal[range.clone()].iter_mut().zip(bytes) {
+                *mask &= byte;
             }
         }
         self.data[range.clone()].copy_from_slice(target);
@@ -362,7 +400,11 @@ impl Nor {
         self.begin()?;
         let length = to.checked_sub(from).ok_or(Error::OutOfBounds)?;
         let range = self.range(from, length as usize, self.erase_size)?;
-        for start in range.step_by(self.erase_size) {
+        for (index, start) in range.step_by(self.erase_size).enumerate() {
+            // Each block counts against the operation limit.
+            if index > 0 {
+                self.begin()?;
+            }
             self.erase_block(start)?;
         }
         Ok(())
@@ -371,7 +413,7 @@ impl Nor {
     fn erase_block(&mut self, start: usize) -> Result<(), Error> {
         let block = start / self.erase_size;
         if self.worn.contains(&block) {
-            return Err(Error::Worn);
+            return Err(self.worn_error());
         }
         let range = start..start + self.erase_size;
         let changing = self.data[range.clone()]
@@ -383,7 +425,7 @@ impl Nor {
             offset: start as u32,
             length: self.erase_size as u32,
         };
-        let Some((injection, mut rng)) = self.record(operation, changing) else {
+        let Some((injection, mut rng)) = self.record(operation, changing, 0) else {
             self.complete_erase(range);
             return Ok(());
         };
@@ -409,13 +451,14 @@ impl Nor {
         }
         let units = self.units();
         let before = self.data[range.clone()].to_vec();
-        partial_erase(
+        let reached = partial_erase(
             &mut self.data[range.clone()],
             injection.fault,
             injection.variant,
             units,
             &mut rng,
         );
+        self.mark_after_erase(start + reached.start..start + reached.end);
         if !self.marginal.is_empty() {
             // The erase pulses give a changed bit a clean level again.
             let data = &self.data[range.clone()];
@@ -425,7 +468,7 @@ impl Nor {
         }
         if injection.fault == Fault::Worn {
             self.worn.push(block);
-            return Err(Error::Worn);
+            return Err(self.worn_error());
         }
         self.cut()
     }
@@ -448,7 +491,7 @@ impl Nor {
         }
     }
 
-    fn inject(&mut self, operation: usize, fault: Fault, variant: u32) {
+    pub(crate) fn inject(&mut self, operation: usize, fault: Fault, variant: u32) {
         self.injection = Some(Injection {
             operation: self.trace.len().saturating_add(operation),
             fault,
@@ -456,12 +499,21 @@ impl Nor {
         });
     }
 
-    fn power_cycle(&mut self) {
+    /// Turns the power off and on.
+    pub(crate) fn restart(&mut self) {
         self.powered.store(true, Ordering::Relaxed);
+        self.met_worn = false;
         self.injection = None;
         self.calls = 0;
         self.trace.clear();
     }
+}
+
+/// FNV-1a, to see that two writes have the same data.
+fn hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3)
+    })
 }
 
 /// A NOR flash in memory with erase blocks of `ERASE` bytes.
@@ -471,6 +523,11 @@ impl Nor {
 ///
 /// The type implements the blocking `embedded-storage` traits, and the
 /// asynchronous ones with the `async` feature.
+///
+/// A write unit can be written again before its erase, as the
+/// `MultiwriteNorFlash` trait permits. The `NorFlash` trait does not permit it.
+/// Use [`write_once`](Self::write_once) to test code that must write each unit
+/// only once. The type has the `MultiwriteNorFlash` trait in both cases.
 ///
 /// ```
 /// use brownout::{Fault, Flash};
@@ -516,6 +573,8 @@ impl<const READ: usize, const WRITE: usize, const ERASE: usize> Flash<READ, WRIT
     /// error correction codes does. A second write gives
     /// [`Error::WrittenTwice`]. A write that the power cuts also counts.
     ///
+    /// After a cut erase, a unit that reads as erased accepts a write.
+    ///
     /// Call it on an erased flash, before the first write.
     #[must_use]
     pub fn write_once(mut self) -> Self {
@@ -543,15 +602,34 @@ impl<const READ: usize, const WRITE: usize, const ERASE: usize> Flash<READ, WRIT
     /// Plans one fault at the `operation`-th write or erase from now, from 1.
     /// `variant` selects one of the states that the fault can give.
     ///
-    /// The runner calls this function. Use it directly for a single test.
+    /// Use it for a single test without a [`Runner`](crate::Runner).
+    ///
+    /// # Panics
+    ///
+    /// In a workload or a check of a runner, which plans its own faults.
+    #[track_caller]
     pub fn inject(&mut self, operation: usize, fault: Fault, variant: u32) {
+        assert!(
+            !self.nor.managed,
+            "the runner plans the faults: a workload or a check cannot call `inject`"
+        );
         self.nor.inject(operation, fault, variant);
     }
 
     /// Turns the power off and on. A planned fault that did not occur is
     /// removed. Worn blocks and marginal bits stay.
+    ///
+    /// # Panics
+    ///
+    /// In a workload or a check of a runner. To simulate a restart there, drop
+    /// the store and open it again.
+    #[track_caller]
     pub fn power_cycle(&mut self) {
-        self.nor.power_cycle();
+        assert!(
+            !self.nor.managed,
+            "the runner controls the power: a workload or a check cannot call `power_cycle`"
+        );
+        self.nor.restart();
     }
 
     /// Reports whether the flash has power.
@@ -560,7 +638,7 @@ impl<const READ: usize, const WRITE: usize, const ERASE: usize> Flash<READ, WRIT
         self.nor.is_powered()
     }
 
-    /// The last fault that occurred.
+    /// The last fault that occurred. A second fault replaces the first one.
     #[must_use]
     pub fn fault(&self) -> Option<Fault> {
         self.nor.fault

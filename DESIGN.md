@@ -51,15 +51,19 @@ Runner::new(Nor::new(4)) // 4 erase blocks
 - **A case is a value**: operation number, fault and variant, with an optional second set for the
   recovery. It is a pure function of the seed, so `BROWNOUT_CASE` can run one case again.
 - **The check runs twice**, with a restart between the two runs. This finds a recovery that
-  works once, and bits that read differently.
+  works once, and bits that read differently. The runner controls the power and the faults: a
+  workload or a check that tries to do so fails.
+- **A run that tested nothing fails**, for example with faults that give no case.
 - **Faults.** On by default: `Cut` (before the operation), `Torn` (a contiguous part is done) and
-  `Bits` (a random subset of bits is done, also the pre-program phase of an erase). Off by
+  `Bits` (a subset of bits is done). An erase first programs its cells to 0. Its `Bits` states
+  include all cells at 0 and a few changed bits, not only random halves. Off by
   default: `Unstable` (bits that read differently), `Worn` (a block fails), `BitFlip`.
 - **Limit and sample.** Above the limit, the runner takes an even, seeded sample. The report
   always says what it did not run. No report says that coverage is complete: partial states are
   samples of a very large set.
 - **Smallest failure.** The runner prefers one cut to two, then an early operation, then a
-  simple fault. After a failure in a sampled run, it also runs the smaller cases it left out.
+  simple fault. After a failure with one cut in a sampled run, it also runs smaller cases that
+  it left out, up to the limit. When smaller cases did not run, the report says so.
 
 ## Left out
 

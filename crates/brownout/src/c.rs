@@ -100,6 +100,13 @@ fn status(flash: &Nor, result: Result<(), Error>) -> c_int {
     }
 }
 
+/// Refuses a call that is too long. It counts as a call, and without power it
+/// gives [`NO_POWER`] as each call does.
+fn refuse(flash: &mut Nor) -> c_int {
+    let result = flash.begin().and(Err(Error::OutOfBounds));
+    status(flash, result)
+}
+
 /// # Safety
 ///
 /// `context` is null or the pointer of a [`CFlash`] that exists, and no other
@@ -116,7 +123,7 @@ unsafe extern "C" fn read(
         return INVALID;
     };
     if length > flash.capacity() {
-        return status(flash, Err(Error::OutOfBounds));
+        return refuse(flash);
     }
     if buffer.is_null() && length > 0 {
         return INVALID;
@@ -147,7 +154,7 @@ unsafe extern "C" fn write(
         return INVALID;
     };
     if length > flash.capacity() {
-        return status(flash, Err(Error::OutOfBounds));
+        return refuse(flash);
     }
     if data.is_null() && length > 0 {
         return INVALID;
@@ -175,11 +182,13 @@ unsafe extern "C" fn erase(context: *mut c_void, offset: u32, length: usize) -> 
     let end = u32::try_from(length)
         .ok()
         .and_then(|length| offset.checked_add(length));
-    let result = match end {
-        Some(end) => flash.erase(offset, end),
-        None => Err(Error::OutOfBounds),
-    };
-    status(flash, result)
+    match end {
+        Some(end) => {
+            let result = flash.erase(offset, end);
+            status(flash, result)
+        }
+        None => refuse(flash),
+    }
 }
 
 #[cfg(test)]
@@ -223,5 +232,15 @@ mod tests {
             assert_eq!((callbacks.erase)(context, 0, 128), OK);
         }
         assert_eq!(flash.operation_count(), 3);
+        flash.inject(1, crate::Fault::Cut, 0);
+        let callbacks = flash.c_flash();
+        let context = callbacks.context;
+        // SAFETY: as above.
+        unsafe {
+            assert_eq!((callbacks.erase)(context, 0, 64), NO_POWER);
+            assert_eq!((callbacks.read)(context, 0, pointer, usize::MAX), NO_POWER);
+            assert_eq!((callbacks.write)(context, 0, pointer, usize::MAX), NO_POWER);
+            assert_eq!((callbacks.erase)(context, 0, usize::MAX), NO_POWER);
+        }
     }
 }

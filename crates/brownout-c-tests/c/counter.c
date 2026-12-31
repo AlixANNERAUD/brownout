@@ -31,7 +31,12 @@ static int find(const brownout_flash_t *flash, position_t *position)
 #ifdef COUNTER_WITHOUT_CHECK
             int valid = record[0] != UINT32_MAX;
 #else
-            int valid = record[1] == ~record[0];
+            /* A half erased record can have a good complement: the erase
+             * first sets all cells to 0, then sets words to 1. No write makes
+             * the sequence numbers 0 and 0xFFFF. */
+            uint32_t sequence = record[0] >> 16;
+            int valid = record[1] == ~record[0] && sequence != 0 &&
+                        sequence != UINT16_MAX;
 #endif
             if (valid && record[0] >> 16 >= position->sequence) {
                 position->sequence = record[0] >> 16;

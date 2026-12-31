@@ -111,15 +111,19 @@ checks twice.
 `verify` accepts two states: all completed changes, with or without the interrupted change. You
 choose `S`: an `Option` for one value, a `BTreeMap` for a key and value store, a `Vec` for a log.
 
-Call `verify` before the check writes. Record each write of the check with `change`, because the
-check runs twice.
+The check must call `verify` before its first `change`: until then, the store can hold an
+interrupted change or not. Record each write of the check with `change`, because the check runs
+twice.
 
 A panic with the power on fails the case, so `unwrap` and `assert` work. A panic after the cut does
 not count: a real device does not run that code.
 
-The workload and the check must do the same flash operations each time they run on the same flash.
-Remove random numbers, times and the iteration order of a `HashMap` from them and from the code
-that they test.
+The workload and the check must do the same flash operations, with the same data, each time they
+run on the same flash. Remove random numbers, times and the iteration order of a `HashMap` from
+them and from the code that they test. They cannot call `Flash::power_cycle` or `Flash::inject`.
+To simulate a restart, drop the store and open it again.
+
+A run that has no case fails: for example, a workload that does not write.
 
 ### When a case fails
 
@@ -131,7 +135,9 @@ BROWNOUT_CASE='my_test@0:7.bits.1' cargo test -- --exact my_test --nocapture
 ```
 
 With `BROWNOUT_CASE`, the runner runs that case only. The default name in the string is the name of
-the test. Set `Runner::name` for a program that is not a test, or for two runners in one test.
+the test. The second runner of a test gets `#2` after the name. A runner that the string does not
+name runs all its cases, and its report says so. In a program that is not a test, set
+`Runner::name`.
 
 ## Faults
 
@@ -139,7 +145,7 @@ the test. Set `Runner::name` for a program that is not a test, or for two runner
 | --- | --- | --- |
 | `Cut` | on | Nothing of the operation. |
 | `Torn` | on | A write programs its first bytes only. An erase erases its first or its last part only. |
-| `Bits` | on | A random subset of the bits of the operation. An erase can also stop while it programs its cells to 0. |
+| `Bits` | on | A subset of the bits of the operation. An erase can leave all cells at 0, a few changed bits, or a random part of its bits. |
 | `Unstable` | off | The complete operation, with bits that read at random. |
 | `Worn` | off | An operation that fails after a part of it, then a block that no longer erases. The power stays on. |
 | `BitFlip` | off | A cut, and one bit that changes. |
@@ -155,21 +161,34 @@ The models follow public descriptions of interrupted operations:
   [Understanding the Impact of Power Loss on Flash Memory](https://cseweb.ucsd.edu/~swanson/papers/DAC2011PowerCut.pdf),
   2011). The paper measures NAND flash, not NOR flash.
 
+Each fault has at most 5 variants for each operation by default. `Runner::variants` permits 64.
+
 `Unstable` is off because a correct store can fail it: no store can trust a bit that changes after
 the store read it.
+
+With `Worn`, a call can return `Error::Worn` while the power is on. The workload can return that
+error, and the check can return it after `verify`. It does not fail the case.
+
+An erase that stops after its first step matters. A record that checks itself with a complement can
+accept a half erased block: the words that the erase reached read as ones, the others as zeros.
 
 ## Limits
 
 - A partial operation has a very large number of possible states. brownout tries a few of them for
   each operation. A run that passes does not prove that the code is correct.
 - Above the case limit (10 000 by default), the runner takes a sample. The report says how many
-  cases it ran and how many there are.
+  cases it ran and how many there are. After a failure in a sample, it can run as many again.
+- The default flash permits a second write to a write unit. The `NorFlash` trait does not permit
+  it. Test with `Flash::write_once` if your code must write each unit once.
+- A write of several units can have bits of a later unit without the bits of an earlier one.
 - The models do not cover over-erased cells that disturb other blocks, data that fades with time,
   error correction codes, bus faults or the volatile cache of a device.
 - A write clears bits and an erase sets them. NAND flash, files and disks are not modelled.
 - A workload that loops without a flash call never ends. A loop with flash calls stops at the
   operation limit (1 000 000 calls between two starts).
 - The workload and the check must not use threads of their own.
+- A `Drop` implementation that panics while another panic unwinds stops the process. brownout
+  prints the case first, but there is no report.
 
 ## Asynchronous code
 
