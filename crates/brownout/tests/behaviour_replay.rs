@@ -106,3 +106,30 @@ fn a_shell_reads_the_command_as_it_was_meant() {
         [&replay, "test", "--", "--exact", TEST, "--nocapture"],
     );
 }
+
+#[test]
+fn the_report_says_that_the_variable_names_another_run() {
+    const NAME: &str = "the_report_says_that_the_variable_names_another_run";
+    const CHILD: &str = "BROWNOUT_BEHAVIOUR_CHILD";
+    if env::var_os(CHILD).is_some() {
+        let report = Runner::new(Nor::new(1)).run(
+            |flash, _: &mut Changes<()>| flash.write(0, &[0; 16]),
+            |_, _| (),
+        );
+        assert!(report.cases() > 1, "{report}");
+        println!("{report}");
+        return;
+    }
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", NAME, "--nocapture"])
+        .env(CHILD, "1")
+        .env("BROWNOUT_CASE", "a_typo@0:1.cut.0")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains("names `a_typo`") && text.contains(NAME),
+        "{text}"
+    );
+}
